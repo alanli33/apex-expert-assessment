@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>APEX 国际基层医疗机构认证 - 专家评估系统 (专业版)</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        [v-cloak] { display: none; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        .score-btn { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+        .score-btn.selected { transform: scale(1.05); box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); z-index: 10; }
+        
+        .score-5.selected { background-color: #10b981; color: white; border-color: #10b981; }
+        .score-4.selected { background-color: #3b82f6; color: white; border-color: #3b82f6; }
+        .score-3.selected { background-color: #f59e0b; color: white; border-color: #f59e0b; }
+        .score-2.selected { background-color: #f97316; color: white; border-color: #f97316; }
+        .score-1.selected { background-color: #ef4444; color: white; border-color: #ef4444; }
+        .score-0.selected { background-color: #7f1d1d; color: white; border-color: #7f1d1d; }
+
+        .na-overlay { position: absolute; inset: 0; background: rgba(248, 250, 252, 0.6); z-index: 20; display: flex; justify-content: center; items-align: center; backdrop-filter: grayscale(100%); pointer-events: none; }
+        .na-stamp { font-size: 3rem; font-weight: 900; color: rgba(148, 163, 184, 0.3); transform: rotate(-15deg); margin-top: auto; margin-bottom: auto; border: 4px solid rgba(148, 163, 184, 0.3); padding: 10px 30px; border-radius: 10px; }
+
+        @media print {
+            .no-print { display: none !important; }
+            .sidebar { display: none !important; }
+            .main-content { margin-left: 0 !important; width: 100% !important; overflow: visible !important; }
+            .page-break { page-break-inside: avoid; margin-bottom: 2rem; border: 1px solid #e2e8f0; padding: 1.5rem !important; }
+            body { background-color: white; }
+            #app { height: auto !important; overflow: visible !important; display: block !important; }
+            .print-summary { page-break-before: always; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+
+<div id="app" class="flex h-screen w-screen overflow-hidden" v-cloak>
+    
+    <div class="sidebar w-72 bg-slate-900 text-slate-300 flex flex-col h-full shadow-2xl z-30 flex-shrink-0">
+        <div class="p-6 border-b border-slate-800">
+            <h1 class="text-xl font-bold text-white tracking-wide mb-2">APEX 专家评审端</h1>
+            <div class="inline-flex items-center text-xs font-bold bg-green-900/50 text-green-400 px-3 py-1.5 rounded border border-green-800/50">
+                <i class="fas fa-file-signature mr-2"></i> 当前匹配: 评分表 {{ formVersion }}
+            </div>
+        </div>
+        
+        <div class="flex-1 overflow-y-auto py-4 px-3 space-y-1">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3 px-3">评估进度 (不含不适用项)</div>
+            
+            <button v-for="(domain, index) in processedDomains" :key="domain.id"
+                    @click="activeDomainId = domain.id"
+                    :class="['w-full text-left px-4 py-3 rounded-lg flex items-center justify-between group transition-colors duration-200', 
+                             activeDomainId === domain.id ? 'bg-blue-600 text-white shadow-lg' : 'hover:bg-slate-800']">
+                <div class="flex-1 min-w-0 pr-2">
+                    <p class="text-sm font-medium truncate">{{ domain.title }}</p>
+                    <div class="w-full bg-slate-700/50 rounded-full h-1.5 mt-2 overflow-hidden">
+                        <div class="bg-green-400 h-1.5 rounded-full transition-all duration-500" 
+                             :style="{ width: getDomainProgress(domain) + '%' }"></div>
+                    </div>
+                </div>
+                <div class="text-xs font-bold w-10 text-right shrink-0" 
+                     :class="activeDomainId === domain.id ? 'text-blue-200' : 'text-slate-500 group-hover:text-slate-400'">
+                    {{ getDomainScoredCount(domain) }}/{{ getDomainApplicableCount(domain) }}
+                </div>
+            </button>
+
+            <button @click="activeDomainId = 'summary'"
+                    :class="['w-full text-left px-4 py-3 mt-4 border border-slate-700 rounded-lg flex items-center justify-between transition-colors duration-200', 
+                             activeDomainId === 'summary' ? 'bg-green-600 text-white border-green-500 shadow-lg' : 'hover:bg-slate-800 text-green-500']">
+                <span class="text-sm font-bold"><i class="fas fa-flag-checkered mr-2"></i>总评与结论</span>
+                <i class="fas fa-chevron-right text-xs opacity-50"></i>
+            </button>
+        </div>
+
+        <div class="p-6 border-t border-slate-800 bg-slate-950">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-sm font-medium text-slate-400">有效全卷完成度</span>
+                <span class="text-sm font-bold text-white">{{ totalProgress }}%</span>
+            </div>
+            <div class="w-full bg-slate-800 rounded-full h-2">
+                <div class="bg-blue-500 h-2 rounded-full transition-all duration-500" :style="{ width: totalProgress + '%' }"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="main-content flex-1 flex flex-col h-full bg-slate-50 relative overflow-hidden">
+        
+        <div class="bg-slate-800 text-slate-100 shadow-md z-20 shrink-0 no-print border-b-4 border-blue-500 relative">
+            <div class="px-8 py-5">
+                <div class="flex items-center justify-between mb-4 border-b border-slate-700 pb-3">
+                    <h2 class="text-lg font-bold text-white flex items-center">
+                        <i class="fas fa-user-cog text-blue-400 mr-2 text-xl"></i> 评审参数与前置配置 
+                    </h2>
+                    <span class="text-xs text-slate-400"><i class="fas fa-info-circle mr-1"></i> 系统将根据以下选择自动标记“不适用”项</span>
+                </div>
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 items-end">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase mb-2">评审专家姓名</label>
+                        <input type="text" v-model="config.expertName" placeholder="请输入专家姓名" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase mb-2">评审日期</label>
+                        <input type="date" v-model="config.assessDate" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase mb-2">(1) 机构规模</label>
+                        <div class="flex bg-slate-900 p-1 rounded-lg border border-slate-700">
+                            <button @click="config.isPrivate = false" :class="['flex-1 py-1.5 rounded text-xs font-bold transition-all', !config.isPrivate ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200']">综合诊所</button>
+                            <button @click="config.isPrivate = true" :class="['flex-1 py-1.5 rounded text-xs font-bold transition-all', config.isPrivate ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200']">私人单医</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase mb-2">(2) 线上诊疗</label>
+                        <div class="flex bg-slate-900 p-1 rounded-lg border border-slate-700">
+                            <button @click="config.hasOnline = true" :class="['flex-1 py-1.5 rounded text-xs font-bold transition-all', config.hasOnline ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200']">有开展</button>
+                            <button @click="config.hasOnline = false" :class="['flex-1 py-1.5 rounded text-xs font-bold transition-all', !config.hasOnline ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200']">无开展</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase mb-2">(3) 跨境医疗</label>
+                        <div class="flex bg-slate-900 p-1 rounded-lg border border-slate-700">
+                            <button @click="config.hasCrossBorder = true" :class="['flex-1 py-1.5 rounded text-xs font-bold transition-all', config.hasCrossBorder ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200']">有开展</button>
+                            <button @click="config.hasCrossBorder = false" :class="['flex-1 py-1.5 rounded text-xs font-bold transition-all', !config.hasCrossBorder ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200']">无开展</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <header class="h-16 bg-white/90 backdrop-blur border-b border-slate-200 flex items-center justify-between px-8 z-10 shrink-0 sticky top-0 shadow-sm no-print">
+            <h2 class="font-bold text-slate-800 text-lg flex items-center">
+                {{ activeDomainTitle }}
+            </h2>
+            
+            <div class="flex items-center space-x-6">
+                <div class="text-right">
+                    <div class="text-xs text-slate-500 font-semibold uppercase tracking-wide">当前适用满分</div>
+                    <div class="text-sm font-bold text-slate-700">{{ maxPossibleScore.toFixed(2) }} 分</div>
+                </div>
+                <div class="h-8 w-px bg-slate-300"></div>
+                <div class="text-right">
+                    <div class="text-xs text-slate-500 font-semibold uppercase tracking-wide">已获实际得分</div>
+                    <div class="text-xl font-black text-blue-600">{{ absoluteScore.toFixed(2) }} 分</div>
+                </div>
+                <div class="bg-blue-50 border border-blue-200 px-4 py-1.5 rounded-lg flex items-center shadow-sm">
+                    <span class="text-xs text-blue-800 font-bold mr-2">达标率:</span>
+                    <span class="text-2xl font-black" :class="getGradeColor(percentageScore)">{{ percentageScore.toFixed(1) }}%</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="flex-1 overflow-y-auto p-4 md:p-8 relative scroll-smooth" id="scroll-container">
+            <div class="max-w-4xl mx-auto space-y-6 pb-20">
+                
+                <template v-if="activeDomainId !== 'summary'">
+                    <div v-for="item in activeDomain.items" :key="item.id" 
+                         :class="['bg-white rounded-xl shadow-sm border p-6 page-break transition-all relative overflow-hidden', 
+                                  item.isNA ? 'border-dashed border-slate-300 opacity-60' : 'border-slate-200 hover:shadow-md']">
+                        
+                        <div v-if="item.isNA" class="na-overlay">
+                            <div class="na-stamp">不适用 (N/A)</div>
+                        </div>
+
+                        <div class="flex flex-col md:flex-row md:items-start justify-between mb-4 border-b border-slate-100 pb-4 relative z-10">
+                            <div class="flex-1">
+                                <div class="flex items-center mb-3 flex-wrap gap-x-3 gap-y-2">
+                                    <h3 class="text-lg font-bold text-slate-800" :class="{'line-through text-slate-400': item.isNA}">{{ item.name }}</h3>
+                                    <span class="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold shadow-sm"
+                                          :class="item.isNA ? 'bg-slate-100 text-slate-400 border border-slate-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'">
+                                        <i class="fas fa-bookmark mr-1.5 opacity-70"></i> 对应标准第 {{ item.standard }} 条
+                                    </span>
+                                </div>
+                                <div class="text-sm text-slate-500 flex gap-4 items-center">
+                                    <span><i class="fas fa-paste mr-1"></i> 方法: {{ item.method }}</span>
+                                    <span class="text-slate-700 bg-slate-100 px-2 py-0.5 rounded font-bold border border-slate-200">
+                                        <i class="fas fa-weight-hanging mr-1"></i> 规定权重: {{(item.weight * 100).toFixed(0)}}%
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="mt-3 md:mt-0 md:ml-4 text-right flex-shrink-0 bg-slate-50 px-4 py-2 rounded-lg border border-slate-100 relative z-10">
+                                <div class="text-xs text-slate-500 mb-1">该项折合分</div>
+                                <div class="text-xl font-black" :class="item.isNA ? 'text-slate-400' : getScoreColorClass(scores[item.id].score)">
+                                    {{ item.isNA ? '0.00' : getItemCalculatedScore(item.id, item.weight) }} 
+                                    <span class="text-sm font-normal text-slate-400">/ {{(item.weight * 100).toFixed(2)}}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mb-4 no-print flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
+                            <div class="flex-1">
+                                <label class="block text-xs font-semibold text-slate-500 uppercase mb-2">专家评分 (0-5分)</label>
+                                <div class="flex flex-wrap gap-2">
+                                    <button v-for="scoreVal in [0,1,2,3,4,5]" :key="scoreVal"
+                                            @click="!item.isNA && setScore(item.id, scoreVal)"
+                                            :disabled="item.isNA"
+                                            :class="['score-btn flex-1 min-w-[45px] py-2 border rounded-lg font-bold text-sm tracking-wide',
+                                                     item.isNA ? 'cursor-not-allowed bg-slate-100 text-slate-300 border-slate-200' : `score-${scoreVal}`,
+                                                     (!item.isNA && scores[item.id].score === scoreVal) ? 'selected border-transparent' : (!item.isNA ? 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50' : '')]">
+                                        {{ scoreVal }}
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <div class="shrink-0 mt-2 md:mt-6">
+                                <button @click="toggleGuideline(item.id)" :disabled="item.isNA" class="text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-4 py-2 rounded-lg text-sm font-bold transition-colors border border-blue-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <i class="fas" :class="activeGuidelines[item.id] ? 'fa-chevron-up' : 'fa-table'"></i> 
+                                    {{ activeGuidelines[item.id] ? '收起指引表格' : '查看 0-5分 指引' }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-show="activeGuidelines[item.id] && !item.isNA" class="mb-5 overflow-hidden rounded-lg border border-slate-200 no-print relative z-10">
+                            <table class="min-w-full divide-y divide-slate-200 text-sm">
+                                <thead class="bg-slate-100">
+                                    <tr>
+                                        <th class="px-4 py-3 text-left font-bold text-slate-700 w-24">分数</th>
+                                        <th class="px-4 py-3 text-left font-bold text-slate-700">评分标准详细说明</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-200 bg-white">
+                                    <tr v-for="sc in [0,1,2,3,4,5]" :key="sc" :class="scores[item.id].score === sc ? 'bg-blue-50/60' : 'hover:bg-slate-50'">
+                                        <td class="px-4 py-3 font-bold" :class="getScoreColorClass(sc)">{{ sc }} 分</td>
+                                        <td class="px-4 py-3 text-slate-700">{{ item.hints[sc] }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="mt-4 relative z-10">
+                            <label class="block text-xs font-semibold text-slate-500 uppercase mb-2">专家评审意见与发现 (Comments)</label>
+                            <textarea v-model="scores[item.id].comment" 
+                                      rows="2" 
+                                      :disabled="item.isNA"
+                                      class="w-full border border-slate-300 rounded-lg shadow-sm p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all placeholder-slate-400 disabled:bg-slate-100 disabled:cursor-not-allowed"
+                                      placeholder="在此输入现场发现的问题、客观证据描述或改进建议..."></textarea>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-between items-center pt-6 no-print">
+                        <button @click="prevDomain" :disabled="isFirstDomain" class="px-6 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                            <i class="fas fa-arrow-left mr-2"></i> 上一模块
+                        </button>
+                        <button @click="nextDomain" class="px-6 py-2 bg-blue-600 rounded-lg text-sm font-medium text-white hover:bg-blue-700 shadow-sm">
+                            {{ isLastDomain ? '进入总评与结论' : '下一模块' }} <i class="fas fa-arrow-right ml-2"></i>
+                        </button>
+                    </div>
+                </template>
+
+                <template v-else>
+                    <div class="print-summary space-y-6">
+                        
+                        <div class="hidden print-block mb-6 pb-6 border-b-2 border-slate-800">
+                            <h1 class="text-3xl font-black text-slate-800 mb-4">APEX 国际基层医疗机构认证评估报告</h1>
+                            <div class="grid grid-cols-2 gap-4 text-sm text-slate-700">
+                                <div><strong>评审专家：</strong> {{ config.expertName || '未填写' }}</div>
+                                <div><strong>评审日期：</strong> {{ config.assessDate || '未填写' }}</div>
+                                <div><strong>适用标准：</strong> 评分表 {{ formVersion }}</div>
+                                <div><strong>机构属性：</strong> {{ config.isPrivate ? '私人单医' : '综合诊所' }} | 线上诊疗: {{ config.hasOnline ? '有' : '无' }} | 跨境医疗: {{ config.hasCrossBorder ? '有' : '无' }}</div>
+                            </div>
+                        </div>
+
+                        <div class="bg-white rounded-2xl shadow-lg border border-slate-200 p-8 text-center relative overflow-hidden">
+                            <div class="absolute top-0 left-0 w-full h-2" :class="getGradeBorderColor(percentageScore)"></div>
+                            <h2 class="text-2xl font-bold text-slate-800 mb-2 no-print">最终评审结果与建议评级</h2>
+                            
+                            <div class="flex flex-col md:flex-row items-center justify-center gap-10 mt-6">
+                                <div class="text-center bg-slate-50 px-8 py-4 rounded-xl border border-slate-100 shadow-sm">
+                                    <div class="text-slate-500 text-xs font-bold uppercase tracking-wider mb-2">绝对得分 / 适用满分</div>
+                                    <div class="text-3xl font-bold text-slate-700">
+                                        {{ absoluteScore.toFixed(2) }} <span class="text-lg text-slate-400 font-normal">/ {{ maxPossibleScore.toFixed(2) }}</span>
+                                    </div>
+                                </div>
+                                
+                                <div class="text-center">
+                                    <div class="text-slate-500 text-sm font-bold uppercase tracking-wider mb-2">综合达标百分比</div>
+                                    <div class="text-6xl font-black" :class="getGradeColor(percentageScore)">{{ percentageScore.toFixed(1) }}%</div>
+                                </div>
+                                
+                                <div class="h-20 w-px bg-slate-200 hidden md:block"></div>
+                                
+                                <div class="text-center">
+                                    <div class="text-slate-500 text-sm font-bold uppercase tracking-wider mb-2">建议认证等级</div>
+                                    <div class="text-3xl font-bold px-6 py-4 rounded-xl border-2 inline-block shadow-sm" :class="getGradeBoxClass(percentageScore)">
+                                        {{ getGradeText(percentageScore) }}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-8">
+                            <h3 class="text-xl font-bold text-slate-800 mb-4 border-b border-slate-100 pb-3">专家评审总结与整改建议</h3>
+                            <textarea v-model="finalComments" 
+                                      rows="10" 
+                                      class="w-full border border-slate-300 rounded-lg p-4 text-base focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all placeholder-slate-400"
+                                      placeholder="请在此输入对机构的整体评价、主要亮点、存在的系统性风险及下一步改进建议..."></textarea>
+                        </div>
+
+                        <div class="text-center mt-8 no-print pb-10 flex justify-center gap-4">
+                            <button @click="activeDomainId = processedDomains[0].id" class="bg-white border border-slate-300 text-slate-700 font-bold py-4 px-8 rounded-xl shadow transition-colors hover:bg-slate-50 text-lg">
+                                返回重新核对
+                            </button>
+                            <button @click="triggerPrint" class="bg-slate-800 hover:bg-slate-900 text-white font-bold py-4 px-10 rounded-xl shadow-lg transition-transform transform hover:-translate-y-1 text-lg">
+                                <i class="fas fa-print mr-2"></i> 打印 / 导出评估报告 PDF
+                            </button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const { createApp, ref, computed, reactive } = Vue;
+
+const apexMasterData = [
+    {
+        id: 'd1', title: '（一）机构资质与管理',
+        items: [
+            { id: "1.1", name: "1.1 基本资质", standard: "4.1", weight: 0.05, method: "文件审核", hints: { 5: "所有法定证照齐全、有效，诊疗科目明确包含“全科”，线上诊疗资质（如适用）齐备。", 4: "核心证照有效且齐全，但线上诊疗资质在申请中，或个别非核心文件待更新。", 3: "核心证照有效，但缺少次要文件（如最新的变更备案）。", 2: "仅持有基本营业执照，但关键的《医疗机构执业许可证》缺失或已过期。", 1: "仅处于筹设阶段，无法提供任何有效运营证照。", 0: "无任何相关合法证照，或提供虚假、伪造文件。" } },
+            { id: "1.2", name: "1.2 组织架构", standard: "4.3", weight: 0.02, method: "文件审核", hints: { 5: "有清晰的组织架构图，关键岗位职责明确成文，并有专人负责质量与协调。", 4: "架构图与职责说明完备，但部分专职协调职能由临床人员兼任。", 3: "有书面职责列表，但无正式架构图，或新岗位职责未更新。", 2: "仅有口头分工，职责说明简单笼统，关键管理职责不明。", 1: "机构刚成立，仅有初步的人员安排设想。", 0: "无任何组织与职责相关的文件或说明。" } },
+            { id: "1.3", name: "1.3 功能区设置", standard: "4.2", weight: 0.03, method: "文件/现场", hints: { 5: "功能区独立、齐全，有双语标识。合并方案合理，隐私与无障碍设施完善。", 4: "功能区设置基本达标，但个别细节（如隔音）待优化。", 3: "主要功能区独立，但候诊与接待合并，基本满足隐私要求。", 2: "功能区不足（如无独立治疗室），或合并方案影响诊疗流程。", 1: "仅具备最基本的诊疗空间，未作功能分区。", 0: "环境混乱，存在交叉感染和隐私泄露高风险。" } },
+            { id: "1.4", name: "1.4 SOP体系", standard: "4.4", weight: 0.03, method: "文件审核", hints: { 5: "核心SOP均已制定书面文件，版本有效，培训记录齐全，现场执行一致。", 4: "核心SOP文件齐全，少数新修订流程员工培训尚未全覆盖。", 3: "大部分核心SOP已建立，但部分为草案，执行记录不完整。", 2: "仅有少数基本SOP，关键领域（如质量、应急、安全）缺失。", 1: "仅有SOP目录或框架，无具体可执行内容。", 0: "无任何书面SOP文件。" } }
+        ]
+    },
+    {
+        id: 'd2', title: '（二）人员资质与能力',
+        items: [
+            { id: "2.1", name: "2.1 医生资质", standard: "5.1", weight: 0.05, method: "文件审核", hints: { 5: "医生持有效注册，≥3年经验。经验不足者有督导计划。跨境服务医生已受训。", 4: "医生资质有效且经验达标，但新医生督导记录稍不完整。", 3: "资质有效，部分医生经验不足3年，且无明确督导机制。", 2: "存在注册执业地点不符，或个别执业证临近过期未延续。", 1: "严重依赖兼职医生，自有全科医生团队非常薄弱。", 0: "存在无牌照行医或使用过期资质情况。" } },
+            { id: "2.2", name: "2.2 护士资质", standard: "5.2", weight: 0.03, method: "文件审核", hints: { 5: "护士持有效注册，临床经验≥3年。至少1名有相关高级教育资格。", 4: "资质有效且经验达标，但暂无高级教育资格。", 3: "资质有效，部分经验不足3年，且带教记录不全。", 2: "存在执业地点未变更或注册信息不全。", 1: "数量配备仅勉强达到最低要求，或主要为新手护士。", 0: "存在无《护士执业证书》独立从事护理工作。" } },
+            { id: "2.3", name: "2.3 辅助人员资质", standard: "5.3", weight: 0.02, method: "文件审核", hints: { 5: "有法定要求岗位均持有效证书。健康管理师等有系统内部培训考核。", 4: "核心辅助岗位资质合规，个别培训考核记录缺失。", 3: "基本合规，但培训考核未制度化，或内容不完整。", 2: "关键岗位（如药师）由无相应资质人员临时顶替。", 1: "未配置必要的辅助人员，完全依赖外部协作且无管理。", 0: "使用无资质无培训人员从事专业技术工作。" } },
+            { id: "2.4", name: "2.4 语言与文化能力", standard: "5.4", weight: 0.02, method: "文件/现场", hints: { 5: "≥30%员工能流利英语服务。一线医护熟练掌握普/粤，完成跨文化培训。", 4: "英语比例接近30%，或流利度稍欠。跨文化培训未全覆盖。", 3: "能提供基本英语接待和粤/普服务，复杂沟通需工具辅助。", 2: "仅前台能简单英语，医护团队无法用另一种主要语言沟通。", 1: "仅个别员工自学，无系统性语言支持措施。", 0: "无法为不懂当地主要语言的患者提供沟通，存在严重障碍。" } },
+            { id: "2.5", name: "2.5 培训与发展体系", standard: "5.5", weight: 0.03, method: "文件审核", hints: { 5: "有系统年度培训计划并严格执行，涵盖CPD。医生CPD学分全部达标。", 4: "培训计划完整，部分外部培训未归档，或CPD有个别未达标但已计划补修。", 3: "有培训活动，计划性不强，未建立统一培训档案。", 2: "仅提供基础岗前培训，无持续CPD计划。", 1: "只有零星自愿参与外部培训，机构无资源支持。", 0: "无任何形式的员工培训或记录。" } },
+            { id: "2.6", name: "2.6 团队配置", standard: "4.3.2", weight: 0.02, method: "文件审核", hints: { 5: "医生签约/服务人数<2000，医护比≥1:2。监控工作量，人力充足。", 4: "多数签约<2000，医护比≥1:1.5。工作负荷合理，高峰略紧张。", 3: "签约人数和医护比仅满足最低要求（1:1）。拓展服务支持有限。", 2: "出现明显不足：签约显著超标，或医护比低于1:1。负荷影响服务。", 1: "严重问题：签约严重超标且医护比严重不足。安全风险增加。", 0: "无规划，超负荷运转，护士配备几乎为零。" } },
+            { id: "2.7", name: "2.7 医生临床服务", standard: "6.2", weight: 0.05, method: "现场评估", hints: { 5: "能力卓越。病史采集系统，体检针对性强，推理清晰，共同决策，病历完整。", 4: "能力良好。规范无遗漏，沟通顺畅。复杂病例决策深度可提升。", 3: "能力合格。能完成基本流程，但问诊技巧或共同决策体现不足。", 2: "能力待加强。信息采集有遗漏，沟通以医生为主导，病历存在缺项。", 1: "能力薄弱。严重依赖辅助检查，问诊与体检能力不足，无法形成思路。", 0: "存在安全风险。出现原则性诊断错误或违反常规操作。" } },
+            { id: "2.8", name: "2.8 护士临床服务", standard: "6.2", weight: 0.03, method: "现场评估", hints: { 5: "能力卓越。分诊准确，治疗遵守无菌与核对，健康教育针对性强，协作无缝。", 4: "能力良好。操作规范安全。应对复杂情绪或指导方面可进一步提升。", 3: "能力合格。基本符合规范，但流畅度、深度或主动沟通有欠缺。", 2: "能力待加强。操作偶有不规范（如手卫生），健康教育流于形式。", 1: "能力薄弱。基本操作不熟练，依赖医生指导，无法独立评估。", 0: "存在安全风险。违反核心安全原则（如错误核对）。" } },
+            { id: "2.9", name: "2.9 员工保障措施", standard: "5.5", weight: 0.02, method: "文件审核", hints: { 5: "有支持政策并执行。提供保密心理咨询。定期监测工作量预防倦怠。环境安全无歧视。", 4: "有政策和心理健康资源，关注负荷。措施知晓度可进一步提高。", 3: "有基本福利和投诉渠道。缺乏成文政策或支持资源使用率低。", 2: "仅满足法律最低要求，负荷高，反馈压力大且缺渠道。", 1: "环境存在明显压力，流动率高，管理层漠不关心。", 0: "有证据表明存在欺凌、骚扰或歧视，未采取纠正措施。" } }
+        ]
+    },
+    {
+        id: 'd3', title: '（三）服务内容与流程',
+        items: [
+            { id: "3.1", name: "3.1 核心服务", standard: "6.1、6.7", weight: 0.02, method: "文件审核", hints: { 5: "要求服务全部能提供，对协作方有资质审核、协议管理和反馈记录。", 4: "核心服务能全提供，部分协作方的评估或反馈记录不完整。", 3: "大部分能提供，1-2项协作关系薄弱，或仅口头约定。", 2: "超过3项服务无法提供，或未建立规范协作网络。", 1: "仅提供基本常见病诊疗，其他服务无实质安排。", 0: "服务范围严重受限，无法履行核心职能。" } },
+            { id: "3.2", name: "3.2 线下服务流程", standard: "6.2、附录C", weight: 0.05, method: "文件/现场", hints: { 5: "全流程顺畅高效，严格执行“一医一患一室”，候诊<30分钟，体验反馈好。", 4: "流程完整规范，高峰期偶有等候超时，隐私细节可优化。", 3: "基本流程具备，但分诊流于形式或诊室独立性有时无法保障。", 2: "流程混乱，患者不知去哪；或普遍存在诊室内多人共处。", 1: "仅有最简单的“来了就看”，无预约分诊无序。", 0: "服务流程存在严重安全和隐私风险。" } },
+            { id: "3.3", name: "3.3 线上服务流程", standard: "6.3、附录B", weight: 0.03, method: "文件/现场", hints: { 5: "遵守“禁止首诊”，身份核验严格，处方100%药师审核，病历记录完整报告及时。", 4: "整体合规，偶有处方审核或报告发送延迟。", 3: "基本合规，存在个别复诊身份核验不严格，或病历质量参差不齐。", 2: "存在疑似首诊开处方情况，或药师审核形同虚设。", 1: "未遵守互联网医疗法规，未建立配套质控安全管理。", 0: "违规开展首诊、开具禁限药品，或无资质开展。" } },
+            { id: "3.4", name: "3.4 本地转诊网络", standard: "6.5", weight: 0.02, method: "文件审核", hints: { 5: "有≥10家常用正式协议转诊机构，使用标准单，有跟踪反馈记录。", 4: "列表完善且有协议，反馈记录不全或流程偶不到位。", 3: "有合作名单，部分无协议，转诊多为医生个人渠道，机构管理弱。", 2: "仅与1-2家有松散联系，无稳定转诊渠道。", 1: "意识到需要建设，尚未开始系统建设。", 0: "无任何转诊资源，无法提供转诊帮助。" } },
+            { id: "3.5", name: "3.5 支付方式", standard: "6.2", weight: 0.02, method: "文件/现场", hints: { 5: "支持≥2种商保直付、多种移动/现金/医保等，流程顺畅员工熟练。", 4: "支持多种支付，个别商保直付偶尔出现技术问题。", 3: "支持医保和自费，商保直付仅支持1家或流程复杂。", 2: "支付方式单一，正在洽谈引入保险直付。", 1: "仅支持自费结算，无法对接保险。", 0: "支付结算系统混乱，经常出现错账无法结算。" } },
+            { id: "3.6", name: "3.6 跨境转诊协调", standard: "6.5、附录E", weight: 0.03, method: "文件审核", hints: { 5: "设专窗专员，熟悉三地政策。拥有≥3家稳定协议机构，使用标准转诊单，反馈闭环完整。", 4: "有明确流程和协作机构，能有效协助患者，政策细节掌握可深化。", 3: "能提供建议和基本协助（如提供信息），未建稳定官方协作，依赖员工经验。", 2: "仅提供有限信息（知名医院名单），无法实质预约协调文书协助。", 1: "宣传涉及跨境服务，但无任何具体流程资源支持。", 0: "不提供且无能力提供任何跨境医疗协调。" } }
+        ]
+    },
+    {
+        id: 'd4', title: '（四）患者安全与隐私',
+        items: [
+            { id: "4.1", name: "4.1 患者身份识别", standard: "7.2.1", weight: 0.05, method: "文件/现场", hints: { 5: "任何诊疗给药前，严格执行两种独立信息核对，且有记录。", 4: "严格执行双核对，非常繁忙时偶尔遗漏记录。", 3: "有核对意识，方法不统一（仅姓名），无记录要求。", 2: "仅在有创操作或发药时核对，常规问诊不核对。", 1: "有标语提示，但未养成习惯。", 0: "完全没有身份核对流程，存在张冠李戴高风险。" } },
+            { id: "4.2", name: "4.2 用药安全流程", standard: "7.2.3", weight: 0.05, method: "文件/现场", hints: { 5: "严格执行三查七对，高危药品专用清单、专柜双锁、双人核对签字。", 4: "流程执行到位，高危药品专柜管理但双人核对记录偶缺。", 3: "有基本发药核对，但高危药品未单独严格管理，与普通混放。", 2: "核对简单粗糙，仅由发药人员自行核对易出错。", 1: "有书面制度，现场执行严重不符。", 0: "无任何用药核对流程，存严重隐患。" } },
+            { id: "4.3", name: "4.3 感染控制", standard: "7.2.4", weight: 0.04, method: "文件/现场", hints: { 5: "医废分类存放交接记录齐；手卫生设施合理充足依从性高；清洁消毒记录完整规范。", 4: "措施基本到位，个别区域清洁记录不完整。", 3: "有基本清洁消毒医废分类，操作不够规范记录缺失多。", 2: "医疗废物与生活垃圾混放，清洁无章法手卫生不足。", 1: "仅检查时规范操作，日常管理松懈。", 0: "存在明显感染暴发风险（重复使用一次性物品等）。" } },
+            { id: "4.4", name: "4.4 隐私保护", standard: "7.3", weight: 0.03, method: "文件/现场", hints: { 5: "全程关门/帘，电子病历有严格权限与日志，纸质保管销毁规范，员工签保密受训。", 4: "物理隐私良好，电子系统访问权限划分不够精细，培训未全覆盖。", 3: "注意诊室隐私，候诊区设计不合理易泄露，电脑常未锁屏。", 2: "经常在开放区域讨论病情，病历随意放公共台面。", 1: "有隐私保护规定，无人监督形同虚设。", 0: "毫无隐私保护意识，信息可被任意查阅传播。" } },
+            { id: "4.5", name: "4.5 知情同意与决策", standard: "7.4", weight: 0.03, method: "文件/现场", hints: { 5: "根据风险运用不同同意形式，有标准化模板；充分解释，鼓励并记录患者参与决策。", 4: "过程完善有标准同意书，“共同决策”实践和记录可加强。", 3: "常规履行口头告知，有创操作有书面同意，过程较程式化。", 2: "仅在法律强制要求项目（如手术）获取书面同意，其他告知不足。", 1: "有告知意识，但内容不完整清晰，患者难以理解。", 0: "未履行任何形式知情同意程序。" } }
+        ]
+    },
+    {
+        id: 'd5', title: '（五）数据与信息安全',
+        items: [
+            { id: "5.1", name: "5.1 信息安全技术", standard: "8.3、8.4", weight: 0.03, method: "文件/现场", hints: { 5: "全面实施加密、最小权限与审计；数据管理均有明确政策严格执行，符合法规。", 4: "关键系统加密权限完善，日志完整。个别环节（如期限监控）可优化。", 3: "实施了基础防护。有意识与零散规定，未形成统一政策。", 2: "仅基础IT防护，医疗数据无专项保护。无章可循存在泄露风险。", 1: "有书面原则，无有效技术措施或流程。", 0: "系统有严重漏洞，或曾发生数据泄露损毁。" } },
+            { id: "5.2", name: "5.2 数据跨境合规", standard: "8.2", weight: 0.03, method: "文件/现场", hints: { 5: "完全落实法定合规路径（如安全评估/标准合同备案），有清晰的患者单独知情同意记录。", 4: "合规路径已确定正实施（合同已签待备案），患者知情已获取但记录可规范。", 3: "意识到需合规，已启动咨询或自评估，未完成法定程序。", 2: "存在事实跨境传输（如发往境外会诊），未采取合规措施和患者告知。", 1: "政策禁止任何跨境，无技术监控措施。", 0: "不具备任何合法基础情况下，持续跨境传输。" } },
+            { id: "5.3", name: "5.3 AI 工具管理", standard: "8.5", weight: 0.02, method: "文件/现场", hints: { 5: "符合法规要求，有内部评估、算法监测、人员培训记录，明确“人负最终责任”。", 4: "已用于辅助，管理政策健全，持续监测机制或专项培训记录待完善。", 3: "使用了AI工具，有基本管理规定，未系统性风险评估准入审核。", 2: "使用未经验证来源不明AI，未告知患者医生过度依赖。", 1: "正在探索试用AI，未形成任何管理规范。", 0: "使用存在严重伦理安全缺陷的AI，输出直接等同决策。" } }
+        ]
+    },
+    {
+        id: 'd6', title: '（六）质量控制与改进',
+        items: [
+            { id: "6.1", name: "6.1 内部质控活动", standard: "9.2", weight: 0.05, method: "文件审核", hints: { 5: "定期开展线下线上及病历质控，有详细结构化报告。不良事件均按规定报告记录。", 4: "定期开展，报告齐全，分析深度不足，或未严格按标准打分。不良事件有报告。", 3: "开展过质控频率不足（半年一次），形式简单。不良事件有报告。", 2: "仅零星非正式检查，无固定计划。发生不良事件未按规定及时报告。", 1: "计划开展尚未执行。发生不良事件未按规定报告。", 0: "过去12个月内无内部质控活动记录。不良事件未报告。" } },
+            { id: "6.2", name: "6.2 患者反馈与投诉", standard: "9.3", weight: 0.05, method: "文件审核", hints: { 5: "多渠道反馈，定期满意度调查深入分析，投诉处理有完整记录、根因分析闭环解决率高。", 4: "渠道畅通，定期满意度，投诉能处理但分析不够深入缺乏系统改进。", 3: "有反馈渠道（意见箱），处理投诉，无主动满意度调查，数据未分析。", 2: "仅被动接收投诉渠道，处理不及时不了了之。", 1: "宣称欢迎反馈，未设立方便正式渠道。", 0: "忽视或抵制患者反馈，投诉无人处理。" } },
+            { id: "6.3", name: "6.3 质量改进案例", standard: "9.4、4.5", weight: 0.05, method: "文件审核", hints: { 5: "提供≥2个基于内部数据驱动的完整PDCA案例，证据链（问题措施实施验证）完整清晰。", 4: "有完整改进案例，其中一个效果验证数据不充分，或闭环某环节稍弱。", 3: "有改进案例，过程记录不连续（无实施细节），效果验证主观强。", 2: "仅有对个别问题的“处理应对”，未形成计划系统的“改进”项目。", 1: "识别到需改进，停留在讨论未制定行动计划。", 0: "无法提供任何体现系统性改进努力的记录。" } }
+        ]
+    }
+];
+
+createApp({
+    setup() {
+        const config = reactive({
+            expertName: '',
+            assessDate: new Date().toISOString().split('T')[0],
+            isPrivate: false,
+            hasOnline: true,
+            hasCrossBorder: true
+        });
+
+        const activeDomainId = ref(apexMasterData[0].id);
+        const scores = reactive({});
+        const activeGuidelines = reactive({});
+        const finalComments = ref('');
+
+        // 一次性初始化
+        apexMasterData.forEach(domain => {
+            domain.items.forEach(item => {
+                scores[item.id] = { score: null, comment: '' };
+                activeGuidelines[item.id] = false;
+            });
+        });
+
+        const processedDomains = computed(() => {
+            let domainsClone = JSON.parse(JSON.stringify(apexMasterData));
+            domainsClone.forEach(domain => {
+                domain.items.forEach(item => {
+                    let isNA = false;
+                    if (!config.hasOnline && item.id === '3.3') isNA = true;
+                    if (!config.hasCrossBorder && (item.id === '3.6' || item.id === '5.2')) isNA = true;
+                    if (config.isPrivate && (item.id === '1.2' || item.id === '2.6')) isNA = true;
+                    item.isNA = isNA;
+                });
+            });
+            return domainsClone;
+        });
+
+        const formVersion = computed(() => {
+            const { isPrivate: p, hasOnline: o, hasCrossBorder: c } = config;
+            if (!p && o && c) return 'A';
+            if (!p && o && !c) return 'B';
+            if (!p && !o && c) return 'C';
+            if (!p && !o && !c) return 'D';
+            if (p && o && c) return 'E';
+            if (p && o && !c) return 'F';
+            if (p && !o && c) return 'G';
+            if (p && !o && !c) return 'H';
+            return 'A';
+        });
+
+        const activeDomain = computed(() => {
+            return processedDomains.value.find(d => d.id === activeDomainId.value) || null;
+        });
+
+        const activeDomainTitle = computed(() => {
+            if (activeDomainId.value === 'summary') return "专家总评与等级建议";
+            return activeDomain.value ? activeDomain.value.title : '';
+        });
+
+        const setScore = (itemId, scoreValue) => {
+            scores[itemId].score = scoreValue;
+        };
+
+        const toggleGuideline = (itemId) => {
+            activeGuidelines[itemId] = !activeGuidelines[itemId];
+        };
+
+        const getItemCalculatedScore = (itemId, weight) => {
+            const state = scores[itemId];
+            if (state && state.score !== null) {
+                return ((state.score / 5) * weight * 100).toFixed(2);
+            }
+            return "0.00";
+        };
+
+        const maxPossibleScore = computed(() => {
+            let maxW = 0;
+            processedDomains.value.forEach(d => {
+                d.items.forEach(item => {
+                    if (!item.isNA) {
+                        maxW += item.weight;
+                    }
+                });
+            });
+            return maxW * 100;
+        });
+
+        const absoluteScore = computed(() => {
+            let sum = 0;
+            processedDomains.value.forEach(d => {
+                d.items.forEach(item => {
+                    if (!item.isNA && scores[item.id] && scores[item.id].score !== null) {
+                        sum += (scores[item.id].score / 5) * item.weight * 100;
+                    }
+                });
+            });
+            return sum;
+        });
+
+        const percentageScore = computed(() => {
+            if (maxPossibleScore.value === 0) return 0;
+            return (absoluteScore.value / maxPossibleScore.value) * 100;
+        });
+
+        const getDomainApplicableCount = (domain) => {
+            return domain.items.filter(i => !i.isNA).length;
+        };
+
+        const getDomainScoredCount = (domain) => {
+            return domain.items.filter(i => !i.isNA && scores[i.id].score !== null).length;
+        };
+
+        const getDomainProgress = (domain) => {
+            let applicable = getDomainApplicableCount(domain);
+            if (applicable === 0) return 100; 
+            let scored = getDomainScoredCount(domain);
+            return (scored / applicable) * 100;
+        };
+
+        const totalProgress = computed(() => {
+            let totalApp = 0, totalScored = 0;
+            processedDomains.value.forEach(d => {
+                totalApp += getDomainApplicableCount(d);
+                totalScored += getDomainScoredCount(d);
+            });
+            return totalApp === 0 ? 100 : Math.round((totalScored / totalApp) * 100);
+        });
+
+        const currentIndex = computed(() => processedDomains.value.findIndex(d => d.id === activeDomainId.value));
+        const isFirstDomain = computed(() => activeDomainId.value !== 'summary' && currentIndex.value === 0);
+        const isLastDomain = computed(() => activeDomainId.value !== 'summary' && currentIndex.value === processedDomains.value.length - 1);
+
+        const nextDomain = () => {
+            if (activeDomainId.value === 'summary') return;
+            if (isLastDomain.value) {
+                activeDomainId.value = 'summary';
+            } else {
+                activeDomainId.value = processedDomains.value[currentIndex.value + 1].id;
+            }
+            document.getElementById('scroll-container').scrollTop = 0;
+        };
+
+        const prevDomain = () => {
+            if (activeDomainId.value === 'summary') {
+                activeDomainId.value = processedDomains.value[processedDomains.value.length - 1].id;
+            } else if (!isFirstDomain.value) {
+                activeDomainId.value = processedDomains.value[currentIndex.value - 1].id;
+            }
+            document.getElementById('scroll-container').scrollTop = 0;
+        };
+
+        // 统一处理由于浮点数转换带来的微小误差，对齐到 UI 显示的数值
+        const getRoundedPerc = (perc) => parseFloat(perc.toFixed(1));
+
+        const getGradeText = (perc) => {
+            const p = getRoundedPerc(perc);
+            if (p >= 80) return 'A级认证';
+            if (p >= 70) return 'B级认证';
+            if (p >= 60) return 'C级认证';
+            return '不予认证';
+        };
+
+        const getGradeColor = (perc) => {
+            const p = getRoundedPerc(perc);
+            if (p >= 80) return 'text-emerald-600';
+            if (p >= 70) return 'text-blue-600';
+            if (p >= 60) return 'text-amber-500';
+            return 'text-red-600';
+        };
+
+        const getGradeBoxClass = (perc) => {
+            const p = getRoundedPerc(perc);
+            if (p >= 80) return 'border-emerald-500 text-emerald-700 bg-emerald-50';
+            if (p >= 70) return 'border-blue-500 text-blue-700 bg-blue-50';
+            if (p >= 60) return 'border-amber-500 text-amber-700 bg-amber-50';
+            return 'border-red-500 text-red-700 bg-red-50';
+        };
+
+        const getGradeBorderColor = (perc) => {
+            const p = getRoundedPerc(perc);
+            if (p >= 80) return 'bg-emerald-500';
+            if (p >= 70) return 'bg-blue-500';
+            if (p >= 60) return 'bg-amber-500';
+            return 'bg-red-500';
+        };
+
+        const getScoreColorClass = (score) => {
+            if (score === null) return 'text-slate-300';
+            const colors = { 5: 'text-emerald-500', 4: 'text-blue-500', 3: 'text-amber-500', 2: 'text-orange-500', 1: 'text-red-500', 0: 'text-red-800' };
+            return colors[score];
+        };
+
+        const triggerPrint = () => {
+            window.print();
+        };
+
+        return {
+            config, processedDomains, formVersion,
+            activeDomainId, activeDomain, activeDomainTitle,
+            scores, setScore, activeGuidelines, toggleGuideline,
+            getItemCalculatedScore, getDomainProgress, getDomainScoredCount, getDomainApplicableCount,
+            totalProgress, absoluteScore, maxPossibleScore, percentageScore,
+            nextDomain, prevDomain, isFirstDomain, isLastDomain,
+            finalComments, getGradeText, getGradeColor, getGradeBoxClass, getGradeBorderColor, getScoreColorClass,
+            triggerPrint
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
